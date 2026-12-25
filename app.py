@@ -1,4 +1,3 @@
-
 import streamlit as st
 import os
 from pathlib import Path
@@ -15,18 +14,12 @@ from langchain_core.output_parsers import StrOutputParser
 # PATH CONFIGURATION
 # -----------------------------
 
-PROJECT_DIR = Path(
-    r"C:\Users\shaik\OneDrive\Desktop\project\Med_RAG"
-)
+PROJECT_DIR = Path(__file__).resolve().parent
 
-ENV_PATH = Path(
-    r"C:\Users\shaik\OneDrive\Desktop\project\.env"
-)
-INDEX_PATH = Path(
-    r"C:\Users\shaik\OneDrive\Desktop\project\faiss_index"
-)
+INDEX_PATH = PROJECT_DIR / "faiss_index"
 
-load_dotenv(ENV_PATH, override=True)
+# Load local environment variables if available
+load_dotenv(PROJECT_DIR / ".env", override=True)
 
 
 # -----------------------------
@@ -47,18 +40,31 @@ st.set_page_config(
 @st.cache_resource
 def initialize_rag():
 
-    api_key = os.getenv("GROQ_API_KEY")
+    # Get API key from Streamlit Secrets or local environment
+    api_key = st.secrets.get("GROQ_API_KEY") or os.getenv("GROQ_API_KEY")
 
     if not api_key:
-        raise ValueError("Groq API key not found in .env file.")
+        raise ValueError(
+            "Groq API key not found. Configure GROQ_API_KEY in Streamlit Secrets."
+        )
 
+    # Check whether FAISS index exists
     if not (INDEX_PATH / "index.faiss").exists():
-        raise FileNotFoundError("Saved FAISS index not found.")
+        raise FileNotFoundError(
+            f"Saved FAISS index not found at: {INDEX_PATH}"
+        )
 
+    if not (INDEX_PATH / "index.pkl").exists():
+        raise FileNotFoundError(
+            f"FAISS metadata file not found at: {INDEX_PATH}"
+        )
+
+    # Load embedding model
     embeddings = HuggingFaceEmbeddings(
         model_name="sentence-transformers/all-MiniLM-L6-v2"
     )
 
+    # Load saved FAISS vector database
     vectorstore = FAISS.load_local(
         str(INDEX_PATH),
         embeddings,
@@ -69,12 +75,14 @@ def initialize_rag():
         search_kwargs={"k": 4}
     )
 
+    # Initialize Groq LLM
     llm = ChatGroq(
         model="openai/gpt-oss-120b",
         temperature=0,
         api_key=api_key
     )
 
+    # RAG prompt
     prompt = ChatPromptTemplate.from_template("""
     You are MediRAG, an educational medical information chatbot.
 
@@ -130,12 +138,15 @@ st.info(
 # -----------------------------
 
 try:
+
     with st.spinner("Loading MediRAG..."):
+
         retriever, rag_chain = initialize_rag()
 
     st.success("MediRAG is ready!")
 
 except Exception as e:
+
     st.error(f"Initialization error: {e}")
     st.stop()
 
@@ -145,6 +156,7 @@ except Exception as e:
 # -----------------------------
 
 if "messages" not in st.session_state:
+
     st.session_state.messages = []
 
 
@@ -155,8 +167,11 @@ for message in st.session_state.messages:
         st.markdown(message["content"])
 
         if message["role"] == "assistant" and message.get("sources"):
+
             with st.expander("📚 PDF Sources"):
+
                 for page in message["sources"]:
+
                     st.write(f"Page {page}")
 
 
@@ -177,8 +192,8 @@ if question:
     })
 
     with st.chat_message("user"):
-        st.markdown(question)
 
+        st.markdown(question)
 
     with st.chat_message("assistant"):
 
@@ -189,7 +204,7 @@ if question:
                 retrieved_docs = retriever.invoke(question)
 
                 context = "\n\n".join(
-                    f"Page {doc.metadata['page']}:\n"
+                    f"Page {doc.metadata.get('page', 'Unknown')}:\n"
                     f"{doc.page_content}"
                     for doc in retrieved_docs
                 )
@@ -200,14 +215,16 @@ if question:
                 })
 
                 pages = sorted(set(
-                    doc.metadata["page"]
+                    doc.metadata.get("page", "Unknown")
                     for doc in retrieved_docs
                 ))
 
                 st.markdown(answer)
 
                 with st.expander("📚 PDF Sources"):
+
                     for page in pages:
+
                         st.write(f"Page {page}")
 
                 st.session_state.messages.append({
@@ -217,6 +234,7 @@ if question:
                 })
 
             except Exception as e:
+
                 st.error(f"Error generating answer: {e}")
 
 
